@@ -1,0 +1,10 @@
+[package]
+name = "proj3"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.38.0"
+egui_plot = "0.39.0"
+image = "0.25.10"
+rfd = "0.18.0"
