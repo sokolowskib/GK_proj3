@@ -6,6 +6,7 @@ use image::RgbaImage;
 use crate::histogram::Histogram;
 
 pub struct LoadedImage {
+    original: RgbaImage,
     pixels: RgbaImage,
     tex: egui::TextureHandle,
     histogram: Histogram,
@@ -25,6 +26,7 @@ impl LoadedImage {
         let tex = ctx.load_texture("obraz", egui_image, egui::TextureOptions::default());
         let histogram = Histogram::new(&pixels);
         Ok(Self {
+            original: pixels.clone(),
             pixels,
             tex,
             histogram,
@@ -37,8 +39,10 @@ impl LoadedImage {
         &self.histogram
     }
     pub fn apply(&mut self, lut: &[u8; 256]) {
-        for pixel in self.pixels.pixels_mut() {
-            pixel.0[0..3].iter_mut().for_each(|i| *i = lut[*i as usize]);
+        for (result, original) in self.pixels.pixels_mut().zip(self.original.pixels()) {
+            for c in 0..3 {
+                result.0[c] = lut[original.0[c] as usize];
+            }
         }
         self.tex.set(
             render_egui_image(&self.pixels),

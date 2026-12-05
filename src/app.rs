@@ -1,6 +1,6 @@
 use crate::loaded_image::LoadedImage;
 use crate::lut;
-use crate::ui::histograms;
+use crate::ui::{curve_editor, histograms};
 
 use crate::modes::{EditMode, FilterMode};
 use eframe::egui;
@@ -11,6 +11,7 @@ pub struct App {
     radius: u64,
     control_points: Vec<(u32, u32)>,
     image: Option<LoadedImage>,
+    dragged_point: Option<usize>,
 }
 impl Default for App {
     fn default() -> Self {
@@ -20,6 +21,7 @@ impl Default for App {
             radius: 50,
             control_points: vec![(0, 0), (255, 255)],
             image: None,
+            dragged_point: None,
         }
     }
 }
@@ -50,6 +52,8 @@ impl eframe::App for App {
             ui.radio_value(&mut self.edit_mode, EditMode::Brush, "Pędzel");
             ui.add(egui::Slider::new(&mut self.radius, 5..=255).text("Promień"));
             ui.separator();
+
+            let old_filter = self.filter_mode.clone();
             ui.heading("Filtr");
             ui.radio_value(&mut self.filter_mode, FilterMode::Null, "Brak filtra");
             ui.radio_value(&mut self.filter_mode, FilterMode::Gamma, "Gamma");
@@ -61,10 +65,19 @@ impl eframe::App for App {
                 "Zmiana kontrastu",
             );
             ui.radio_value(&mut self.filter_mode, FilterMode::Own, "Własna funkcja");
-            ui.separator();
-            if ui.button("Zastosuj").clicked() {
+            if old_filter != self.filter_mode {
+                if let Some(points) = self.filter_mode.control_points_from_filter() {
+                    self.control_points = points;
+                    if let Some(img) = &mut self.image {
+                        img.apply(&lut::from_bezier(&self.control_points));
+                    }
+                }
+            }
+
+            if curve_editor::show(ui, &mut self.control_points, &mut self.dragged_point) {
                 if let Some(img) = &mut self.image {
-                    img.apply(&lut::neg());
+                    img.apply(&lut::from_bezier(&self.control_points));
+                    self.filter_mode = FilterMode::Own;
                 }
             }
         });
