@@ -1,6 +1,6 @@
-use crate::histogram;
-use eframe::egui::TextureHandle;
-use image::RgbaImage;
+use crate::loaded_image::LoadedImage;
+use crate::lut;
+use crate::ui::histograms;
 
 use crate::modes::{EditMode, FilterMode};
 use eframe::egui;
@@ -10,11 +10,7 @@ pub struct App {
     filter_mode: FilterMode,
     radius: u64,
     control_points: Vec<(u32, u32)>,
-    pixels: Option<RgbaImage>,
-    texture_handle: Option<TextureHandle>,
-    r: Option<Vec<u32>>,
-    g: Option<Vec<u32>>,
-    b: Option<Vec<u32>>,
+    image: Option<LoadedImage>,
 }
 impl Default for App {
     fn default() -> Self {
@@ -23,11 +19,7 @@ impl Default for App {
             filter_mode: FilterMode::Null,
             radius: 50,
             control_points: vec![(0, 0), (255, 255)],
-            pixels: None,
-            texture_handle: None,
-            r: None,
-            g: None,
-            b: None,
+            image: None,
         }
     }
 }
@@ -42,25 +34,8 @@ impl eframe::App for App {
                             .add_filter("Obrazy", &["png", "jpg", "jpeg", "bmp"])
                             .pick_file()
                         {
-                            match image::open(&path) {
-                                Ok(image) => {
-                                    // same pixele, RgbaImage
-                                    let pixels = image.to_rgba8();
-                                    //uchwyt na obraz zrenderowany przez gpu
-                                    self.texture_handle = Some(ui.ctx().load_texture(
-                                        "obraz",
-                                        egui::ColorImage::from_rgba_unmultiplied(
-                                            [pixels.width() as usize, pixels.height() as usize],
-                                            pixels.as_raw(),
-                                        ),
-                                        egui::TextureOptions::default(),
-                                    ));
-                                    let (r, g, b) = histogram::create(&pixels);
-                                    self.r = Some(r);
-                                    self.g = Some(g);
-                                    self.b = Some(b);
-                                    self.pixels = Some(pixels);
-                                }
+                            match LoadedImage::open(&path, ui.ctx()) {
+                                Ok(img) => self.image = Some(img),
                                 Err(e) => eprintln!("{e}"),
                             }
                         }
@@ -88,52 +63,16 @@ impl eframe::App for App {
             ui.radio_value(&mut self.filter_mode, FilterMode::Own, "Własna funkcja");
             ui.separator();
             if ui.button("Zastosuj").clicked() {
-                println!("zastosuj!");
+                if let Some(img) = &mut self.image {
+                    img.apply(&lut::neg());
+                }
             }
         });
 
-        egui::Panel::right("histogramy")
-            .min_size(250.0)
-            .show(ui, |ui| {
-                if let Some(r) = &self.r
-                    && let Some(g) = &self.g
-                    && let Some(b) = &self.b
-                {
-                    let r_hist = histogram::make_bars(r);
-                    let g_hist = histogram::make_bars(g);
-                    let b_hist = histogram::make_bars(b);
-
-                    let r_chart = egui_plot::BarChart::new("R", r_hist).color(egui::Color32::RED);
-                    let g_chart = egui_plot::BarChart::new("G", g_hist).color(egui::Color32::GREEN);
-                    let b_chart = egui_plot::BarChart::new("B", b_hist).color(egui::Color32::BLUE);
-                    egui_plot::Plot::new("hist_r")
-                        .height(150.0)
-                        .allow_zoom(false)
-                        .allow_drag(false)
-                        .allow_scroll(false)
-                        .default_x_bounds(0.0, 255.0)
-                        .show(ui, |plot_ui| plot_ui.bar_chart(r_chart));
-
-                    egui_plot::Plot::new("hist_g")
-                        .height(150.0)
-                        .allow_zoom(false)
-                        .allow_drag(false)
-                        .allow_scroll(false)
-                        .default_x_bounds(0.0, 255.0)
-                        .show(ui, |plot_ui| plot_ui.bar_chart(g_chart));
-
-                    egui_plot::Plot::new("hist_b")
-                        .height(150.0)
-                        .allow_zoom(false)
-                        .allow_drag(false)
-                        .allow_scroll(false)
-                        .default_x_bounds(0.0, 255.0)
-                        .show(ui, |plot_ui| plot_ui.bar_chart(b_chart));
-                }
-            });
+        histograms::show(ui, self.image.as_ref().map(|img| img.histogram()));
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
-            if let Some(tex) = &self.texture_handle {
+            if let Some(tex) = self.image.as_ref().map(|img| img.texture()) {
                 ui.add(egui::Image::new(tex).shrink_to_fit());
             } else {
                 ui.label("brak obrazu");
