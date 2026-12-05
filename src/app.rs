@@ -8,7 +8,7 @@ use eframe::egui;
 pub struct App {
     edit_mode: EditMode,
     filter_mode: FilterMode,
-    radius: u64,
+    radius: u32,
     control_points: Vec<(u32, u32)>,
     image: Option<LoadedImage>,
     dragged_point: Option<usize>,
@@ -27,30 +27,44 @@ impl Default for App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("Otwórz").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
+                    if ui.button("Otwórz").clicked()
+                        && let Some(path) = rfd::FileDialog::new()
                             .add_filter("Obrazy", &["png", "jpg", "jpeg", "bmp"])
                             .pick_file()
-                        {
-                            match LoadedImage::open(&path, ui.ctx()) {
-                                Ok(img) => self.image = Some(img),
-                                Err(e) => eprintln!("{e}"),
-                            }
+                    {
+                        match LoadedImage::open(&path, ui.ctx()) {
+                            Ok(img) => self.image = Some(img),
+                            Err(e) => eprintln!("{e}"),
                         }
                     }
                 })
             });
         });
 
+        let edit_mode = self.edit_mode.clone();
         egui::Panel::right("ustawienia").show(ui, |ui| {
             ui.heading("Tryb");
             ui.radio_value(&mut self.edit_mode, EditMode::Whole, "Cały obraz");
             ui.radio_value(&mut self.edit_mode, EditMode::Brush, "Pędzel");
             ui.add(egui::Slider::new(&mut self.radius, 5..=255).text("Promień"));
+            if ui.button("Przywróć oryginał").clicked() {
+                self.filter_mode = FilterMode::Null;
+                self.control_points = self.filter_mode.control_points_from_filter().unwrap();
+                if let Some(img) = &mut self.image {
+                    img.apply(&lut::from_bezier(&self.control_points));
+                }
+            }
+
+            if edit_mode != self.edit_mode
+                && self.edit_mode == EditMode::Whole
+                && let Some(img) = &mut self.image
+            {
+                img.apply(&lut::from_bezier(&self.control_points));
+            }
             ui.separator();
 
             let old_filter = self.filter_mode.clone();
@@ -65,19 +79,22 @@ impl eframe::App for App {
                 "Zmiana kontrastu",
             );
             ui.radio_value(&mut self.filter_mode, FilterMode::Own, "Własna funkcja");
-            if old_filter != self.filter_mode {
-                if let Some(points) = self.filter_mode.control_points_from_filter() {
+            if old_filter != self.filter_mode
+                && let Some(points) = self.filter_mode.control_points_from_filter() {
                     self.control_points = points;
-                    if let Some(img) = &mut self.image {
+                    if let Some(img) = &mut self.image
+                        && self.edit_mode == EditMode::Whole
+                    {
                         img.apply(&lut::from_bezier(&self.control_points));
                     }
                 }
-            }
 
             if curve_editor::show(ui, &mut self.control_points, &mut self.dragged_point) {
-                if let Some(img) = &mut self.image {
+                self.filter_mode = FilterMode::Own;
+                if let Some(img) = &mut self.image
+                    && self.edit_mode == EditMode::Whole
+                {
                     img.apply(&lut::from_bezier(&self.control_points));
-                    self.filter_mode = FilterMode::Own;
                 }
             }
         });
@@ -86,7 +103,37 @@ impl eframe::App for App {
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
             if let Some(tex) = self.image.as_ref().map(|img| img.texture()) {
-                ui.add(egui::Image::new(tex).shrink_to_fit());
+                let response = ui.add(
+                    egui::Image::new(tex)
+                        .shrink_to_fit()
+                        .sense(egui::Sense::click_and_drag()),
+                );
+
+                let [w, h] = tex.resolution();
+                if self.edit_mode == EditMode::Brush
+                    && let Some(pos) = response.hover_pos() {
+                        let radius = self.radius as f32 * response.rect.width() / w as f32;
+                        ui.painter()
+                            .circle_stroke(pos, radius, (1.0, egui::Color32::WHITE));
+                    }
+
+                if self.edit_mode == EditMode::Brush
+                    && (response.dragged() || response.clicked())
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    let sth = (pos - response.rect.min) / response.rect.size();
+                    if sth.x > 0.0 && sth.x < 1.0 && sth.y > 0.0 && sth.y < 1.0 {
+                        let pixel = ((sth.x * w as f32) as u32, (sth.y * h as f32) as u32);
+                        if let Some(img) = &mut self.image {
+                            img.apply_in_brush(
+                                pixel.0,
+                                pixel.1,
+                                self.radius,
+                                &lut::from_bezier(&self.control_points),
+                            );
+                        }
+                    }
+                }
             } else {
                 ui.label("brak obrazu");
             }

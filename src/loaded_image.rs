@@ -50,4 +50,30 @@ impl LoadedImage {
         );
         self.histogram = Histogram::new(&self.pixels);
     }
+    pub fn apply_in_brush(&mut self, x: u32, y: u32, r: u32, lut: &[u8; 256]) {
+        let left = x.saturating_sub(r);
+        let right = (x + r).min(self.pixels.width() - 1);
+        let top = y.saturating_sub(r);
+        let bottom = (y + r).min(self.pixels.height() - 1);
+
+        for px in left..=right {
+            for py in top..=bottom {
+                let dx = px.abs_diff(x);
+                let dy = py.abs_diff(y);
+                if dx * dx + dy * dy <= r * r {
+                    let src = self.original.get_pixel(px, py);
+                    let dst = self.pixels.get_pixel_mut(px, py);
+                    for c in 0..3 {
+                        dst.0[c] = lut[src.0[c] as usize];
+                    }
+                }
+            }
+        }
+
+        self.tex.set(
+            render_egui_image(&self.pixels),
+            egui::TextureOptions::default(),
+        );
+        self.histogram = Histogram::new(&self.pixels);
+    }
 }

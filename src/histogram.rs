@@ -1,4 +1,3 @@
-use egui_plot::Bar;
 use image::RgbaImage;
 
 pub struct Histogram {
