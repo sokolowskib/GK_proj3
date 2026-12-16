@@ -1,3 +1,4 @@
+use crate::gradient;
 use crate::loaded_image::LoadedImage;
 use crate::lut;
 use crate::ui::{curve_editor, help, histograms};
@@ -46,6 +47,9 @@ impl eframe::App for App {
                             Ok(img) => self.image = Some(img),
                             Err(e) => eprintln!("{e}"),
                         }
+                    }
+                    if ui.button("Generuj obraz").clicked() {
+                        self.image = Some(LoadedImage::new(gradient::generate(), ui.ctx()));
                     }
                 });
                 if ui.button("Pomoc (F1)").clicked() {

@@ -1,6 +1,9 @@
 pub mod app;
+pub mod color_spaces;
+pub mod gradient;
 pub mod histogram;
 pub mod loaded_image;
 pub mod lut;
 pub mod modes;
+pub mod text;
 pub mod ui;

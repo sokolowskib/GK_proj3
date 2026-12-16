@@ -4,6 +4,8 @@ Program przekształca kolory obrazu funkcją zadaną krzywą Béziera. Każda sk
 
 Krzywą wybiera się z kilku gotowych filtrów albo rysuje samodzielnie w edytorze, przesuwając, dodając i usuwając punkty kontrolne.
 
+Zamiast wczytywać obraz z pliku, można wygenerować obraz z przejściami kolorów interpolowanymi w czterech przestrzeniach barw: RGB, HSV, Lab i OkLab. Taki obraz edytuje się tak samo jak wczytany.
+
 ## Uruchomienie
 
 Wymagany jest Rust w wersji obsługującej edycję 2024. Program kompilujemy i uruchamiamy poleceniem:
@@ -12,7 +14,25 @@ Wymagany jest Rust w wersji obsługującej edycję 2024. Program kompilujemy i u
 cargo run --release
 ```
 
+Testy jednostkowe uruchamiamy poleceniem `cargo test`.
+
 Obraz wczytuje się z menu File → Otwórz. Obsługiwane są pliki PNG, JPG i BMP. Jeśli pliku nie da się wczytać, błąd wypisywany jest na standardowe wyjście błędów, a program działa dalej z poprzednim obrazem.
+
+File → Generuj obraz tworzy obraz z paskami interpolacji kolorów i ustawia go jako bieżący. Obraz ma 640 pikseli szerokości i składa się z trzech grup po cztery paski, oddzielonych czarnymi przerwami:
+
+1. Grupa górna: od czerwonego (255, 0, 0) do białego.
+2. Grupa środkowa: od zielonego (0, 255, 0) do białego.
+3. Grupa dolna: od niebieskiego (0, 0, 255) do białego.
+
+W każdej grupie paski idą od góry w kolejności RGB, HSV, Lab, OkLab. Każdy pasek składa się z 32 prostokątów o szerokości 20 pikseli, a pierwszy i ostatni mają dokładnie kolory końców.
+
+Na początku każdego paska, 6 pikseli od lewej krawędzi i na środku jego wysokości, wpisana jest nazwa przestrzeni. Napis jest częścią obrazu, więc filtr i pędzel przekształcają go razem z paskiem, a histogram liczy jego piksele. Kolor napisu zależy od jasności koloru startowego paska, liczonej z wag Y = 0,2126 R + 0,7152 G + 0,0722 B. Przy jasności powyżej połowy napis jest czarny, inaczej biały, czyli biały na czerwonym i niebieskim, a czarny na zielonym.
+
+Biblioteka `image` nie rysuje tekstu, dlatego napis rasteryzuje moduł `text` za pomocą biblioteki `ab_glyph`, czcionką Ubuntu Light w rozmiarze 18 pikseli. Czcionka pochodzi z `epaint_default_fonts`, czyli z zestawu czcionek wbudowanych w egui, więc nie ma osobnego pliku w repozytorium. Napis rysowany jest tak:
+
+1. Litery układamy jedna za drugą: każda przesuwa pozycję kolejnej o swoją szerokość z czcionki.
+2. Ze wszystkich liter wyznaczamy najwyższy i najniższy piksel napisu i przesuwamy napis w pionie tak, żeby środek między nimi wypadł na środku paska.
+3. Dla każdego piksela litery biblioteka podaje, jaką jego część pokrywa kształt litery, od 0 do 1. Nowy kolor piksela to mieszanka koloru paska i koloru napisu w tej proporcji: kolor = pasek · (1 − pokrycie) + napis · pokrycie. Dzięki temu krawędzie liter są wygładzone.
 
 ## Obsługa
 
@@ -110,6 +130,70 @@ Ponieważ źródłem jest zawsze oryginał, wielokrotne malowanie w tym samym mi
 
 Dla każdego piksela przekształconego obrazu zwiększamy licznik R[r], G[g] i B[b]. Histogram liczony jest od nowa po każdej zmianie obrazu i wyświetlany jako trzy wykresy słupkowe, po jednym słupku na każdą wartość 0–255.
 
+### Interpolacja kolorów
+
+Kolor k-tego z 32 prostokątów paska to kolor na drodze od A do B dla t = k/31. Kolory A i B podane są w RGB i wynik też musi być w RGB, bo tak wyświetla go ekran. Samą drogę liczymy jednak we współrzędnych wybranej przestrzeni:
+
+1. Zamieniamy wartości A i B z 0–255 na 0–1.
+2. Przeliczamy A i B na współrzędne przestrzeni.
+3. Każdą z trzech współrzędnych interpolujemy osobno: c = a + t · (b − a).
+4. Przeliczamy wynik z powrotem na RGB, mnożymy przez 255, zaokrąglamy i obcinamy do 0–255.
+
+Krok 3 jest zawsze taki sam, ale prosta w różnych przestrzeniach daje na ekranie różne przejścia. Na przykład środek przejścia od niebieskiego do białego wychodzi w RGB jako (128, 128, 255), a w Lab jako (179, 139, 255), czyli fioletowawy.
+
+Mnożenie macierzy 3 × 3 przez wektor to trzy iloczyny skalarne: każda współrzędna wyniku to iloczyn skalarny jednego wiersza macierzy z wektorem.
+
+### Interpolacja w RGB
+
+Interpolujemy wprost zapisane wartości R, G i B. Przeliczenie w krokach 2 i 4 jest tożsamością.
+
+### Interpolacja w HSV
+
+H to odcień, czyli kąt 0–360° na kole barw: 0° czerwony, 120° zielony, 240° niebieski. S to nasycenie od 0 dla szarości do 1 dla czystego koloru, a V to jasność. Przy max i min oznaczających największą i najmniejszą składową oraz d = max − min:
+
+```
+V = max
+S = d / max            dla max > 0, inaczej 0
+H = 60 · ((G − B) / d mod 6)   gdy max = R
+H = 60 · ((B − R) / d + 2)     gdy max = G
+H = 60 · ((R − G) / d + 4)     gdy max = B
+```
+
+Dla d = 0 kolor jest szary i odcień nie jest określony. Powrót do RGB dzieli koło na 6 sektorów po 60° i w każdym ustala, która składowa jest największa, środkowa i zerowa.
+
+Biały ma S = 0, więc nie ma odcienia. Gdy jeden z końców ma S = 0, przyjmuje odcień drugiego końca. Inaczej przejście od niebieskiego, 240°, do białego szłoby po kole odcieni przez fiolet i róż do 0°. Odcień interpolowany jest wprost, bez szukania krótszej drogi po kole, co dla przejść do białego nie ma znaczenia.
+
+### Kodowanie gamma
+
+Wartości w sRGB nie są proporcjonalne do ilości światła. Oko lepiej rozróżnia ciemne tony, więc sRGB koduje ilość światła krzywą, która więcej wartości przeznacza na ciemne odcienie. Lab i OkLab opierają się na macierzach opisujących mieszanie światła, więc najpierw cofamy kodowanie, a na końcu nakładamy je z powrotem:
+
+```
+liniowa = c / 12,92                        dla c ≤ 0,04045
+liniowa = ((c + 0,055) / 1,055)^2,4        w przeciwnym razie
+
+c = 12,92 · liniowa                        dla liniowa ≤ 0,0031308
+c = 1,055 · liniowa^(1/2,4) − 0,055        w przeciwnym razie
+```
+
+Na przykład wartość 128 odpowiada około 22% światła wartości 255.
+
+### Interpolacja w Lab
+
+1. Liniowe RGB przeliczamy na XYZ macierzą standardu sRGB.
+2. Każdą składową XYZ dzielimy przez składową bieli D65: Xn = 0,95047, Yn = 1, Zn = 1,08883.
+3. Na wynikach liczymy f(t) = t^(1/3) dla t > (6/29)³, a poniżej prostą t / (3 · (6/29)²) + 4/29, żeby uniknąć stromego pierwiastka przy zerze.
+4. L = 116 · f(Y) − 16, a = 500 · (f(X) − f(Y)), b = 200 · (f(Y) − f(Z)).
+
+L to jasność od 0 do 100, a to oś zielony–czerwony, b to oś niebieski–żółty. Powrót do RGB wykonuje te kroki w odwrotnej kolejności, z macierzą odwrotną.
+
+### Interpolacja w OkLab
+
+1. Liniowe RGB przeliczamy macierzą na LMS, czyli przybliżoną odpowiedź trzech rodzajów czopków w oku.
+2. Z każdej składowej LMS liczymy pierwiastek trzeciego stopnia.
+3. Drugą macierzą przeliczamy wynik na L, a i b.
+
+Powrót: macierz odwrotna, podniesienie do sześcianu, macierz do liniowego RGB i nałożenie kodowania gamma. Macierze pochodzą z publikacji Björna Ottossona, autora OkLab. OkLab poprawia wadę Lab widoczną na obrazie: przejście od niebieskiego do białego nie skręca w fiolet.
+
 ## Założenia
 
 - Przełączenie z trybu „Pędzel” na „Cały obraz” od razu nakłada bieżącą krzywą na cały obraz, więc ślady pędzla znikają.
@@ -125,3 +209,7 @@ Dla każdego piksela przekształconego obrazu zwiększamy licznik R[r], G[g] i B
 - egui_plot 0.39 – wykresy słupkowe histogramów
 - image 0.25 – wczytywanie obrazów i przechowywanie pikseli
 - rfd 0.18 – systemowe okno wyboru pliku
+- ab_glyph 0.2 – rasteryzacja liter podpisów na wygenerowanym obrazie
+- epaint_default_fonts 0.38 – czcionka podpisów, ta sama, której używa egui
+
+Konwersje przestrzeni barw są napisane w programie, bez dodatkowych bibliotek, w module `color_spaces`. Testy sprawdzają, że dla każdej przestrzeni i każdej pary z kilku kolorów t = 0 i t = 1 dają dokładnie kolory końców, że biel ma w Lab i OkLab współrzędne odpowiednio (100, 0, 0) i (1, 0, 0), że wygenerowany obraz zaczyna się i kończy właściwymi kolorami oraz że podpis paska leży na środku jego wysokości i ma kolor zależny od koloru paska.

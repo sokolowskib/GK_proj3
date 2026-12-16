@@ -21,16 +21,18 @@ pub fn render_egui_image(pixels: &RgbaImage) -> egui::ColorImage {
 
 impl LoadedImage {
     pub fn open(path: &Path, ctx: &egui::Context) -> Result<Self, image::ImageError> {
-        let pixels = image::open(path)?.to_rgba8();
+        Ok(Self::new(image::open(path)?.to_rgba8(), ctx))
+    }
+    pub fn new(pixels: RgbaImage, ctx: &egui::Context) -> Self {
         let egui_image = render_egui_image(&pixels);
         let tex = ctx.load_texture("obraz", egui_image, egui::TextureOptions::default());
         let histogram = Histogram::new(&pixels);
-        Ok(Self {
+        Self {
             original: pixels.clone(),
             pixels,
             tex,
             histogram,
-        })
+        }
     }
     pub fn texture(&self) -> &egui::TextureHandle {
         &self.tex
